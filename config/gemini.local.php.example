@@ -1,0 +1,11 @@
+<?php
+/**
+ * Copy this file to config/gemini.local.php and add your real Google AI Studio API key.
+ * Keep config/gemini.local.php private and never commit it to Git or share it publicly.
+ *
+ * Get a key from: https://aistudio.google.com/apikey
+ */
+
+define('GEMINI_API_KEY', 'YOUR_GEMINI_API_KEY_HERE');
+// Optional: override the default model if needed
+// define('GEMINI_MODEL', 'gemini-3.5-flash-lite');

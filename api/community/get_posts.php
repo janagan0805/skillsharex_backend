@@ -14,7 +14,7 @@ $sql = "
     SELECT 
         p.id AS post_id,
         p.content,
-        COUNT(l.like_id) AS like_count,
+        COUNT(l.id) AS like_count,
         SUM(CASE WHEN l.user_id = $user_id THEN 1 ELSE 0 END) AS is_liked
     FROM community_posts p
     LEFT JOIN post_likes l ON p.id = l.post_id

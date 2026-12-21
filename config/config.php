@@ -1,11 +1,12 @@
 <?php
 // Phase 0: Demo Mode Configuration
+require_once __DIR__ . '/env.php';
 
-// 1. Database Credentials (keeping for future connection, but not strictly forced for dummy data logic)
-define('DB_HOST', 'localhost');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-define('DB_NAME', 'skillsharex');
+// 1. Database Credentials (loaded from .env / environment variables)
+define('DB_HOST', env('DB_HOST', 'localhost'));
+define('DB_USER', env('DB_USER', 'root'));
+define('DB_PASS', env('DB_PASS', ''));
+define('DB_NAME', env('DB_NAME', 'skillsharex'));
 
 // 2. Demo Constants
 define('DEMO_USER_ID', 1);

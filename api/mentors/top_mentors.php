@@ -7,10 +7,11 @@ SELECT
     u.id,
     u.full_name,
     u.status,
+    u.phone,
     u.profile_image,
     u.rating,
     u.rating_count,
-    GROUP_CONCAT(s.name SEPARATOR ',') AS skill_names
+    GROUP_CONCAT(DISTINCT s.name SEPARATOR ',') AS skill_names
 FROM users u
 LEFT JOIN user_skills us 
     ON us.user_id = u.id AND us.type = 'mentor'
@@ -32,14 +33,19 @@ while ($row = $result->fetch_assoc()) {
     $mentorId = (int) $row['id'];
 
     if (!isset($mentors[$mentorId])) {
+        $skills = $row['skill_names']
+            ? array_values(array_filter(array_map('trim', explode(',', $row['skill_names'])), fn($s) => $s !== ''))
+            : [];
+
         $mentors[$mentorId] = [
             "id" => $mentorId,
             "name" => $row['full_name'],
-            "status" => $row['status'],
+            "status" => $row['status'] ?? "offline",
+            "phone" => $row['phone'],
             "imageUrl" => $row['profile_image'],
-            "rating" => (float) $row['rating'],
-            "rating_count" => (int) $row['rating_count'],
-            "skill" => $row['skill_names'] ? explode(',', $row['skill_names']) : []
+            "rating" => $row['rating'] !== null ? (float) $row['rating'] : 0.0,
+            "rating_count" => $row['rating_count'] !== null ? (int) $row['rating_count'] : 0,
+            "skill" => $skills
         ];
     }
 }

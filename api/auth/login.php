@@ -40,7 +40,7 @@ if ($email === '' || $password === '') {
 
 // -------------------- USER FETCH --------------------
 
-$sql = "SELECT id, full_name, email, role, profile_image, password FROM users WHERE email = ?";
+$sql = "SELECT id, full_name, email, email_verified, role, profile_image, password FROM users WHERE email = ?";
 $stmt = mysqli_prepare($conn, $sql);
 
 if (!$stmt) {
@@ -71,6 +71,18 @@ if (!password_verify($password, $user['password'])) {
     echo json_encode([
         "status" => "error",
         "message" => "Invalid password"
+    ]);
+    exit;
+}
+
+// -------------------- EMAIL VERIFICATION CHECK --------------------
+// Normal login remains Email + Password only (no OTP required on login),
+// but unverified registrations cannot log in until their email is verified.
+if ((int) ($user['email_verified'] ?? 0) !== 1) {
+    echo json_encode([
+        "status" => "error",
+        "message" => "Please verify your email address before logging in.",
+        "email_verified" => false
     ]);
     exit;
 }

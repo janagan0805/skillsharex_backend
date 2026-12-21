@@ -1,10 +1,11 @@
 <?php
 // config/db.php
+require_once __DIR__ . '/env.php';
 
-$host = 'localhost';
-$user = 'root';
-$password = '';
-$dbname = 'skillsharex'; // Assuming db name, can be changed
+$host = env('DB_HOST', 'localhost');
+$user = env('DB_USER', 'root');
+$password = env('DB_PASS', '');
+$dbname = env('DB_NAME', 'skillsharex');
 
 $conn = new mysqli($host, $user, $password, $dbname);
 

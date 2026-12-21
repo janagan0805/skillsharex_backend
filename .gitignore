@@ -1,0 +1,6 @@
+# Local secrets / environment-specific config
+.env
+.env.*
+!.env.example
+config/gemini.local.php
+config/firebase-service-account.json

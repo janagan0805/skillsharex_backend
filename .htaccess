@@ -1,0 +1,4 @@
+# Prevent web access to environment files, local secrets, and Git metadata
+<FilesMatch "(^\.env(\..*)?$|^\.git|firebase-service-account\.json$|\.local\.php$)">
+    Require all denied
+</FilesMatch>
