@@ -1,46 +1,41 @@
 <?php
 // api/community/feed.php
 
-// 1. Configuration & Headers
 require_once __DIR__ . '/../../config/config.php';
 
 header('Content-Type: application/json; charset=utf-8');
-
-// Disable error reporting for production output to avoid breaking JSON
-// but in a real dev environment we might want logging.
-// For this single-file requirement, we ensure clean JSON output.
-error_reporting(0);
-ini_set('display_errors', 0);
+ini_set('display_errors', '0');
 
 $response = [
     'feed_posts' => [],
     'upcoming_events' => []
 ];
 
-// Check DB Connection
-if ($conn->connect_error) {
-    // In a real scenario, we might return 500, but requirement says "Return empty arrays if no data" 
-    // and "NO fatal errors". We'll just return the empty structure if DB fails.
-    echo json_encode($response);
+if (!isset($conn) || $conn->connect_error) {
+    echo json_encode($response, JSON_UNESCAPED_SLASHES);
     exit;
 }
 
 try {
-    // -------------------------------------------------------------------------
-    // 2. Fetch Feed Posts
-    // -------------------------------------------------------------------------
-    // Requirements:
-    // - Join posts -> users
-    // - Order by created_at DESC
-    // - Limit 20
-    // - post_content_snippet = first 120 chars
-
-    // Get current user_id from query param to check 'is_liked' status
     $current_user_id = isset($_GET['user_id']) ? (int) $_GET['user_id'] : 0;
+    $limit = isset($_GET['limit']) ? (int) $_GET['limit'] : 20;
+    $offset = isset($_GET['offset']) ? (int) $_GET['offset'] : 0;
 
+    if ($limit < 1) {
+        $limit = 20;
+    } elseif ($limit > 50) {
+        $limit = 50;
+    }
+    if ($offset < 0) {
+        $offset = 0;
+    }
+
+    // Use scalar correlated subqueries instead of two LEFT JOINs + COUNT(DISTINCT)
+    // to avoid Cartesian row multiplication across post_likes x post_comments.
     $sqlPosts = "
-        SELECT 
+        SELECT
             p.id AS post_id,
+            p.user_id AS author_id,
             p.topic AS post_type,
             u.full_name AS user_name,
             u.profile_image AS user_avatar_url,
@@ -48,70 +43,69 @@ try {
             p.image_path,
             p.content AS post_content,
             p.created_at AS timestamp,
-            COUNT(DISTINCT l.id) AS like_count,
-            COUNT(DISTINCT c.id) AS comment_count,
-            MAX(CASE WHEN l.user_id = ? THEN 1 ELSE 0 END) AS is_liked
+            (SELECT COUNT(*) FROM post_likes l WHERE l.post_id = p.id) AS like_count,
+            (SELECT COUNT(*) FROM post_comments c WHERE c.post_id = p.id) AS comment_count,
+            EXISTS(
+                SELECT 1
+                FROM post_likes l2
+                WHERE l2.post_id = p.id AND l2.user_id = ?
+            ) AS is_liked
         FROM community_posts p
         JOIN users u ON p.user_id = u.id
-        LEFT JOIN post_likes l ON p.id = l.post_id
-        LEFT JOIN post_comments c ON p.id = c.post_id
-        GROUP BY p.id
+        WHERE p.deleted_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM community_hidden_posts hp
+              WHERE hp.post_id = p.id AND hp.user_id = ?
+          )
         ORDER BY p.created_at DESC
-        LIMIT 20
+        LIMIT ? OFFSET ?
     ";
 
     $stmtPosts = $conn->prepare($sqlPosts);
     if ($stmtPosts) {
-        $stmtPosts->bind_param("i", $current_user_id);
+        $stmtPosts->bind_param("iiii", $current_user_id, $current_user_id, $limit, $offset);
         $stmtPosts->execute();
         $resultPosts = $stmtPosts->get_result();
 
         while ($row = $resultPosts->fetch_assoc()) {
+            $post_type = !empty($row['post_type']) ? strtolower($row['post_type']) : 'discussion';
+            $dt = DateTime::createFromFormat('Y-m-d H:i:s', (string) ($row['timestamp'] ?? ''));
+            $isoTimestamp = $dt ? $dt->format(DateTime::ATOM) : (string) ($row['timestamp'] ?? '');
 
-            // Format post_type (topic) if null default to 'discussion'
-            $post_type = $row['post_type'] ? strtolower($row['post_type']) : 'discussion';
-
-            // Map to response structure
             $response['feed_posts'][] = [
                 'post_id' => (string) $row['post_id'],
+                'author_id' => (int) $row['author_id'],
                 'post_type' => $post_type,
                 'user_name' => $row['user_name'],
                 'user_avatar_url' => $row['user_avatar_url'],
                 'post_title' => $row['post_title'] ?? 'Untitled',
                 'post_content' => $row['post_content'],
-                'post_image' => $row['image_path'], // New field
+                'post_image' => $row['image_path'],
                 'like_count' => (int) $row['like_count'],
                 'comment_count' => (int) $row['comment_count'],
-                'is_liked' => (bool) $row['is_liked'],
-                'timestamp' => \DateTime::createFromFormat('Y-m-d H:i:s', $row['timestamp'])->format(\DateTime::ATOM)
+                'is_liked' => ((int) $row['is_liked']) === 1,
+                'timestamp' => $isoTimestamp
             ];
         }
         $stmtPosts->close();
     }
 
-    // -------------------------------------------------------------------------
-    // 3. Fetch Upcoming Events (Sessions)
-    // -------------------------------------------------------------------------
-    // Requirements:
-    // - Join sessions -> users (mentor_id)
-    // - Join sessions -> skills (to get title/name) [Added based on schema analysis]
-    // - Only future dates (created_at > NOW()) 
-    //   Note: 'sessions' table uses 'created_at'. Assuming this is the event time for this schema context,
-    //   or simply filtering strictly as requested.
-    // - Limit 5
-    // - platform = "Live in-app"
-
+    // Fetch upcoming sessions using actual `sessions` schema columns:
+    // id, title, skill, mentor_id, date, start_time, status
     $sqlEvents = "
-        SELECT 
+        SELECT
             s.id AS event_id,
-            sk.name AS event_title, 
+            s.title,
+            s.skill,
             u.full_name AS mentor_name,
-            s.created_at AS event_date
+            s.date,
+            s.start_time
         FROM sessions s
         JOIN users u ON s.mentor_id = u.id
-        LEFT JOIN skills sk ON s.skill_id = sk.id
-        WHERE s.created_at > NOW()
-        ORDER BY s.created_at ASC
+        WHERE UPPER(COALESCE(s.status, '')) IN ('LIVE', 'UPCOMING', 'SCHEDULED', '')
+          AND s.date >= CURDATE()
+        ORDER BY s.date ASC, s.start_time ASC
         LIMIT 5
     ";
 
@@ -121,25 +115,34 @@ try {
         $resultEvents = $stmtEvents->get_result();
 
         while ($row = $resultEvents->fetch_assoc()) {
+            $title = trim((string) ($row['title'] ?? ''));
+            $skill = trim((string) ($row['skill'] ?? ''));
+            $eventTitle = $title !== ''
+                ? $title
+                : ($skill !== '' ? $skill . ' Session' : 'Mentorship Session');
+
+            $timeStr = trim((string) ($row['start_time'] ?? '00:00:00'));
+            if (strlen($timeStr) === 5) {
+                $timeStr .= ':00';
+            }
+            $dateTimeStr = trim((string) ($row['date'] ?? '')) . ' ' . $timeStr;
+            $dt = DateTime::createFromFormat('Y-m-d H:i:s', $dateTimeStr);
+            $isoEventDate = $dt ? $dt->format(DateTime::ATOM) : trim((string) ($row['date'] ?? ''));
+
             $response['upcoming_events'][] = [
                 'event_id' => (string) $row['event_id'],
-                // Fallback title if skill name is missing
-                'event_title' => $row['event_title'] ? $row['event_title'] . ' Session' : 'Mentorship Session',
+                'event_title' => $eventTitle,
                 'mentor_name' => $row['mentor_name'],
-                'event_date' => \DateTime::createFromFormat('Y-m-d H:i:s', $row['event_date'])->format(\DateTime::ATOM),
+                'event_date' => $isoEventDate,
                 'platform' => 'Live in-app'
             ];
         }
         $stmtEvents->close();
     }
-
-} catch (Exception $e) {
-    // Catch any unexpected exceptions to ensure valid JSON output with empty data or error info
-    // For this prompt "Return empty arrays... NO fatal errors", we stick to the default response structure initialized above.
+} catch (Throwable $e) {
+    error_log('community/feed.php error: ' . $e->getMessage());
 }
 
-// 4. Return JSON
-echo json_encode($response, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-
+echo json_encode($response, JSON_UNESCAPED_SLASHES);
 $conn->close();
 ?>
